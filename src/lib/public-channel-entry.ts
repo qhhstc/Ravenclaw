@@ -25,11 +25,12 @@ export function entryPeriodFromQuery(params: URLSearchParams) {
 }
 function priorMonth({ year, month }: EntryPeriod): EntryPeriod { return month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 }; }
 export function publicEntryChannelWhere(year: number, month: number): Prisma.ChannelWhereInput {
+  const period = year * 100 + month;
   return {
     ...buildChannelWhere({ year, month }),
-    OR: [
-      { entryDisabledFromMonth: null },
-      { entryDisabledFromMonth: { gt: year * 100 + month } },
+    AND: [
+      { OR: [{ entryEnabledFromMonth: null }, { entryEnabledFromMonth: { lte: period } }] },
+      { OR: [{ entryDisabledFromMonth: null }, { entryDisabledFromMonth: { gt: period } }] },
     ],
   };
 }
@@ -176,7 +177,7 @@ export async function updatePublicChannelEntry(input: { year: unknown; month: un
   }).sort((a, b) => a.weekNumber - b.weekNumber);
   await prisma.$transaction(async (tx) => {
     const channel = await tx.channel.findFirst({ where: { ...publicEntryChannelWhere(year, month), id: input.channelId } });
-    if (!channel) throw new EntryError("渠道不存在、已停用或所选月份已停止填报", 404);
+    if (!channel) throw new EntryError("该渠道在所选月份不可填报，请刷新后核对", 404);
     const metrics = await tx.channelMetricPeriod.findMany({ where: { year, month, periodType: PERIOD_TYPE_WEEK, channelId: channel.id, weekNumber: { in: [...WEEK_NUMBERS] } }, orderBy: { weekNumber: "asc" } });
     if (metrics.length !== 5) throw new EntryError("本月填报未准备完整，请刷新或补齐本月行", 409);
     const before = recordSnapshot(metrics);

@@ -69,11 +69,19 @@ async function main() {
     const restored = (await read()).rows.find((r: { channelId: number }) => r.channelId === channel.id);
     assert.equal(restored.weeks[0].salesAmountBase, 680);
     assert.equal(restored.weeks[0].adSpendBase, 68);
-    await prisma.channel.update({ where: { id: channel.id }, data: { entryDisabledFromMonth: 202701 } });
+    await prisma.channel.update({ where: { id: channel.id }, data: { entryEnabledFromMonth: 202612, entryDisabledFromMonth: 202701 } });
+    // Simulate an old client trying to edit a month before this channel's first reporting month.
+    assert.equal((await save({ ...update, version: restored.version })).status, 404);
+    assert.ok(!(await read()).rows.some((r: { channelId: number }) => r.channelId === channel.id));
+    await prisma.channelMetricPeriod.deleteMany({ where: { channelId: channel.id, year: 2026, month: 9, weekNumber: 5 } });
+    assert.equal((await (await post()).json()).createdWeeks, 0, "prepare must not backfill months before a channel starts");
+    assert.equal(await prisma.channelMetricPeriod.count({ where: { channelId: channel.id, year: 2026, month: 9 } }), 4);
     const december = await (await fetch(`${root}/api/channel-entry?year=2026&month=12`)).json();
     const january = await (await fetch(`${root}/api/channel-entry?year=2027&month=1`)).json();
     assert.ok(december.rows.some((r: { channelId: number }) => r.channelId === channel.id));
+    assert.ok(!december.previousRows.some((r: { channelId: number }) => r.channelId === channel.id), "November must not include a December launch");
     assert.ok(!january.rows.some((r: { channelId: number }) => r.channelId === channel.id));
+    assert.ok(january.previousRows.some((r: { channelId: number }) => r.channelId === channel.id), "December remains available for January comparisons");
     console.log("PASS: entry save/audit regression; month cutoff, future exclusion, no regeneration, stopped saves rejected, history/other channels preserved, reversible restore, year boundary");
   } finally {
     await prisma.channelMetricPeriod.deleteMany({ where: { channelId: channel.id } });
